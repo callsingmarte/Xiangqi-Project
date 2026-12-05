@@ -1,198 +1,264 @@
 import flet as ft
 import flet.canvas as cv
 
-PIECES_RED = ["帅", "仕", "仕", "相", "相", "傌", "傌", "俥",
-              "俥", "砲", "砲", "兵", "兵", "兵", "兵", "兵"]
-PIECES_BLACK = ["将", "士", "士", "象", "象", "马", "马", "车",
-                "车", "炮", "炮", "卒", "卒", "卒", "卒", "卒"]
+PIECES_RED = [("俥", "red"), ("傌", "red"), ("相", "red"), ("仕", "red"), ("帥", "red"),
+              ("仕", "red"), ("相", "red"), ("傌", "red"), ("俥", "red"),
+              ("炮", "red"), ("炮", "red"),
+              ("兵", "red"), ("兵", "red"), ("兵", "red"), ("兵", "red"), ("兵", "red")]
 
-CELL = 60
-PAD = 30
-COLS = 9
-ROWS = 10
-BOARD_W = COLS * CELL + 2 * PAD
-BOARD_H = ROWS * CELL + 2 * PAD
-GROUP = "xiangqi"
+PIECES_BLACK = [("車", "black"), ("馬", "black"), ("象", "black"), ("士", "black"), ("將", "black"),
+                ("士", "black"), ("象", "black"), ("馬", "black"), ("車", "black"),
+                ("砲", "black"), ("砲", "black"),
+                ("卒", "black"), ("卒", "black"), ("卒", "black"), ("卒", "black"), ("卒", "black")]
 
-
-def px(col): return PAD + col * CELL
-def py(row): return PAD + row * CELL
-def cell_px(col): return PAD + col * CELL + CELL // 2
-def cell_py(row): return PAD + row * CELL + CELL // 2
+COLS, ROWS = 9, 10
+TOP_BAR_H = 44
+SPACING = 10
+TRAY_W = 500
+TRAY_H = 400
 
 
-def piece_circle(char: str, color: str) -> ft.Container:
+def piece_circle(char: str, side: str, size: float = 44, selected: bool = False) -> ft.Container:
+    color = "#B71C1C" if side == "red" else "#1A1A1A"
+    border_color = "#FFD600" if selected else color
+    border_width = 3 if selected else 2
     return ft.Container(
-        width=50,
-        height=50,
-        border_radius=25,
-        bgcolor="#F5DEB3",
-        border=ft.Border.all(2, color),
+        width=size, height=size,
+        border_radius=size // 2,
+        bgcolor="#FFF8E7",
+        border=ft.Border.all(border_width, border_color),
         alignment=ft.Alignment.CENTER,
-        content=ft.Text(char, size=24, color=color, weight=ft.FontWeight.BOLD),
+        content=ft.Text(char, size=int(size * 0.45), color=color, weight=ft.FontWeight.BOLD),
     )
 
 
-def build_board_canvas() -> cv.Canvas:
-    stroke = ft.Paint(stroke_width=2, style=ft.PaintingStyle.STROKE, color="#3E2723")
-    fill = ft.Paint(style=ft.PaintingStyle.FILL, color="#F5DEB3")
+def is_valid_placement(char, side, col, row):
+    """Celdas legalmente alcanzables por la pieza en cualquier posición del juego."""
+    if side == "red":
+        # Rojas: se mueven hacia arriba (row decreciente), palacio rows 7-9
+        if char in ("帥",):
+            return 3 <= col <= 5 and 7 <= row <= 9
+        if char in ("仕",):
+            return 3 <= col <= 5 and 7 <= row <= 9
+        if char in ("相",):
+            return col in (0, 2, 4, 6, 8) and 5 <= row <= 9
+        if char in ("兵",):
+            return 0 <= row <= 6
+        # 俥, 傌, 炮: cualquier celda
+        return True
+    else:
+        # Negras: se mueven hacia abajo (row creciente), palacio rows 0-2
+        if char in ("將",):
+            return 3 <= col <= 5 and 0 <= row <= 2
+        if char in ("士",):
+            return 3 <= col <= 5 and 0 <= row <= 2
+        if char in ("象",):
+            return col in (0, 2, 4, 6, 8) and 0 <= row <= 4
+        if char in ("卒",):
+            return 3 <= row <= 9
+        # 車, 馬, 砲: cualquier celda
+        return True   
+
+def initial_state():
+    return {
+        "pieces": {},
+        "tray": {"red": list(PIECES_RED), "black": list(PIECES_BLACK)},
+        "selected": None,
+        "cell": 56.0, "margin": 45.0,
+        "board_w": (COLS - 1) * 56.0 + 90.0,
+        "board_h": (ROWS - 1) * 56.0 + 90.0,
+    }
+
+
+def render_board(s):
+    sr = s["cell"] / 56.0
     shapes = []
-    shapes.append(cv.Rect(0, 0, BOARD_W, BOARD_H, border_radius=4, paint=fill))
+    shapes.append(cv.Rect(0, 0, s["board_w"], s["board_h"], border_radius=8 * sr,
+                          paint=ft.Paint(color="#E6C280", style=ft.PaintingStyle.FILL)))
+    shapes.append(cv.Rect(
+        s["margin"] - 8 * sr, s["margin"] - 8 * sr,
+        (COLS - 1) * s["cell"] + 16 * sr, (ROWS - 1) * s["cell"] + 16 * sr,
+        paint=ft.Paint(color="#4E342E", stroke_width=max(1.0, 3 * sr), style=ft.PaintingStyle.STROKE)))
+    lp = ft.Paint(color="#4E342E", stroke_width=max(0.8, 1.8 * sr), style=ft.PaintingStyle.STROKE)
     for r in range(ROWS):
-        shapes.append(cv.Line(px(0), py(r), px(COLS - 1), py(r), paint=stroke))
+        y = s["margin"] + r * s["cell"]
+        shapes.append(cv.Line(s["margin"], y, s["margin"] + (COLS - 1) * s["cell"], y, paint=lp))
     for c in range(COLS):
+        x = s["margin"] + c * s["cell"]
         if c == 0 or c == COLS - 1:
-            shapes.append(cv.Line(px(c), py(0), px(c), py(ROWS - 1), paint=stroke))
+            shapes.append(cv.Line(x, s["margin"], x, s["margin"] + (ROWS - 1) * s["cell"], paint=lp))
         else:
-            shapes.append(cv.Line(px(c), py(0), px(c), py(4), paint=stroke))
-            shapes.append(cv.Line(px(c), py(5), px(c), py(ROWS - 1), paint=stroke))
-    shapes.append(cv.Line(px(3), py(0), px(5), py(2), paint=stroke))
-    shapes.append(cv.Line(px(5), py(0), px(3), py(2), paint=stroke))
-    shapes.append(cv.Line(px(3), py(7), px(5), py(9), paint=stroke))
-    shapes.append(cv.Line(px(5), py(7), px(3), py(9), paint=stroke))
-    river_style = ft.TextStyle(size=18, color="#3E2723")
-    shapes.append(cv.Text(x=px(3.5) - 20, y=py(4) + 15, value="楚  河", style=river_style))
-    shapes.append(cv.Text(x=px(3.5) - 20, y=py(4) + 40, value="漢  界", style=river_style))
-    return cv.Canvas(shapes=shapes, width=BOARD_W, height=BOARD_H)
+            shapes.append(cv.Line(x, s["margin"], x, s["margin"] + 4 * s["cell"], paint=lp))
+            shapes.append(cv.Line(x, s["margin"] + 5 * s["cell"], x, s["margin"] + 9 * s["cell"], paint=lp))
+    xl, xr = s["margin"] + 3 * s["cell"], s["margin"] + 5 * s["cell"]
+    shapes.extend([
+        cv.Line(xl, s["margin"], xr, s["margin"] + 2 * s["cell"], paint=lp),
+        cv.Line(xr, s["margin"], xl, s["margin"] + 2 * s["cell"], paint=lp),
+        cv.Line(xl, s["margin"] + 7 * s["cell"], xr, s["margin"] + 9 * s["cell"], paint=lp),
+        cv.Line(xr, s["margin"] + 7 * s["cell"], xl, s["margin"] + 9 * s["cell"], paint=lp),
+    ])
+    ry = s["margin"] + 4.5 * s["cell"]
+    rs = ft.TextStyle(size=max(8, 24 * sr), weight=ft.FontWeight.BOLD, color="#5D4037")
+    shapes.extend([
+        cv.Text(s["margin"] + 2 * s["cell"], ry, value="楚 河", style=rs, alignment=ft.Alignment.CENTER),
+        cv.Text(s["margin"] + 6 * s["cell"], ry, value="漢 界", style=rs, alignment=ft.Alignment.CENTER),
+    ])
+    return cv.Canvas(width=s["board_w"], height=s["board_h"], shapes=shapes)
 
 
 @ft.component
-def Playground():
-    placed, set_placed = ft.use_state([])
+def XiangqiBoard():
+    state, set_state = ft.use_state(initial_state())
 
-    def is_occupied(col: int, row: int, exclude_idx: int = -1) -> bool:
-        return any(
-            i != exclude_idx and p[2] == col and p[3] == row
-            for i, p in enumerate(placed)
+    def do_select(source):
+        new = dict(state)
+        new["selected"] = source
+        set_state(new)
+
+    def do_place(col, row):
+        new = dict(state)
+        new["pieces"] = dict(new["pieces"])
+        new["tray"] = {"red": list(new["tray"]["red"]), "black": list(new["tray"]["black"])}
+        sel = new["selected"]
+        if sel is None:
+            return
+        if new["pieces"].get((col, row)) is not None:
+            return
+
+        if sel[0] == "tray":
+            _, side, idx = sel
+            if idx < len(new["tray"][side]):
+                char, _ = new["tray"][side][idx]
+                # Validar colocación inicial
+                if not is_valid_placement(char, side, col, row):
+                    return
+                char, _ = new["tray"][side].pop(idx)
+                new["pieces"][(col, row)] = (char, side, col, row)
+        elif sel[0] == "board":
+            _, oc, orow = sel
+            if (oc, orow) in new["pieces"]:
+                ch, side, _, _ = new["pieces"].pop((oc, orow))
+                new["pieces"][(col, row)] = (ch, side, col, row)
+
+        new["selected"] = None
+        set_state(new)
+
+    def do_return_to_tray(col, row):
+        new = dict(state)
+        new["pieces"] = dict(new["pieces"])
+        new["tray"] = {"red": list(new["tray"]["red"]), "black": list(new["tray"]["black"])}
+        if (col, row) in new["pieces"]:
+            ch, side, _, _ = new["pieces"].pop((col, row))
+            new["tray"][side].append((ch, side))
+        new["selected"] = None
+        set_state(new)
+
+    def do_reset(e):
+        set_state(initial_state())
+
+    # ── Construir UI ──
+    s = state
+
+    def make_cell(col, row):
+        def on_tap(e):
+            if s["selected"] is None and (col, row) in s["pieces"]:
+                do_select(("board", col, row))
+            elif s["selected"] is not None:
+                do_place(col, row)
+
+        def on_double_tap(e):
+            do_return_to_tray(col, row)
+
+        return ft.GestureDetector(
+            on_tap=on_tap,
+            on_double_tap=on_double_tap,
+            left=s["margin"] + col * s["cell"] - s["cell"] / 2,
+            top=s["margin"] + row * s["cell"] - s["cell"] / 2,
+            width=s["cell"], height=s["cell"],
+            content=ft.Container(width=s["cell"], height=s["cell"]),
         )
 
-    # --- DragTarget por celda libre del tablero ---
-    def make_cell_target(col: int, row: int) -> ft.Container:
-        def on_accept(e: ft.DragTargetEvent):
-            char, color = e.src.data
-            if not is_occupied(col, row):
-                set_placed(placed + [(char, color, col, row)])
-
+    def make_placed_piece(char, side, col, row):
+        sel = s["selected"]
+        is_sel = (sel is not None and sel[0] == "board" and sel[1] == col and sel[2] == row)
         return ft.Container(
-            left=cell_px(col) - CELL // 2,
-            top=cell_py(row) - CELL // 2,
-            width=CELL,
-            height=CELL,
-            content=ft.DragTarget(
-                group=GROUP,
-                on_accept=on_accept,
-                content=ft.Container(width=CELL, height=CELL),
+            left=s["margin"] + col * s["cell"] - 22,
+            top=s["margin"] + row * s["cell"] - 22,
+            content=piece_circle(char, side, 44, selected=is_sel),
+        )
+
+    def make_tray_piece(char, side, idx):
+        sel = s["selected"]
+        is_sel = (sel is not None and sel[0] == "tray" and sel[1] == side and sel[2] == idx)
+
+        def on_tap(e, c=char, sd=side, i=idx):
+            do_select(("tray", sd, i))
+
+        return ft.GestureDetector(
+            on_tap=on_tap,
+            content=piece_circle(char, side, 50, selected=is_sel),
+        )
+
+    def build_tray():
+        black = s["tray"]["black"]
+        red = s["tray"]["red"]
+        return ft.Container(
+            width=TRAY_W, height=TRAY_H,
+            padding=ft.Padding.symmetric(),
+            bgcolor=ft.Colors.GREY_800,
+            border_radius=8,
+            content=ft.Column(
+                scroll=ft.ScrollMode.AUTO,
+                spacing=6,
+                controls=[
+                    ft.Text("黑 (Negras)", size=12, color=ft.Colors.GREY_400, text_align=ft.TextAlign.CENTER),
+                    ft.Row(
+                        wrap=True,
+                        controls=[make_tray_piece(c, "black", i) for i, (c, _) in enumerate(black)],
+                        spacing=4, run_spacing=4,
+                    ),
+                    ft.Divider(height=8, color=ft.Colors.GREY_600),
+                    ft.Text("紅 (Rojas)", size=12, color=ft.Colors.RED_300, text_align=ft.TextAlign.CENTER),
+                    ft.Row(
+                        wrap=True,
+                        controls=[make_tray_piece(c, "red", i) for i, (c, _) in enumerate(red)],
+                        spacing=4, run_spacing=4,
+                    ),
+                ],
             ),
         )
 
-    occupied_cells = {(p[2], p[3]) for p in placed}
-    cell_targets = [
-        make_cell_target(c, r)
-        for r in range(ROWS)
-        for c in range(COLS)
-        if (c, r) not in occupied_cells
-    ]
-
-    # --- Piezas ya colocadas: pan con commit al soltar ---
-    def make_placed_piece(idx: int, char: str, color: str, col: int, row: int):
-        offset = [0.0, 0.0]
-
-        def on_pan_start(ev: ft.DragStartEvent):
-            offset[0] = 0.0
-            offset[1] = 0.0
-
-        def on_pan_update(ev: ft.DragUpdateEvent):
-            offset[0] += ev.local_delta.x
-            offset[1] += ev.local_delta.y
-
-        def on_pan_end(ev: ft.DragEndEvent):
-            new_x = cell_px(col) + offset[0]
-            new_y = cell_py(row) + offset[1]
-            target_col = max(0, min(COLS - 1, round((new_x - PAD - CELL // 2) / CELL)))
-            target_row = max(0, min(ROWS - 1, round((new_y - PAD - CELL // 2) / CELL)))
-            if not is_occupied(target_col, target_row, exclude_idx=idx):
-                items = list(placed)
-                items[idx] = (char, color, target_col, target_row)
-                set_placed(items)
-
-        return ft.GestureDetector(
-            on_pan_start=on_pan_start,
-            on_pan_update=on_pan_update,
-            on_pan_end=on_pan_end,
-            content=piece_circle(char, color),
-            left=cell_px(col) - 25,
-            top=cell_py(row) - 25,
-        )
-
-    placed_controls = [
-        make_placed_piece(i, char, color, col, row)
-        for i, (char, color, col, row) in enumerate(placed)
+    board_canvas = render_board(s)
+    cells = [make_cell(c, r) for r in range(ROWS) for c in range(COLS)]
+    placed = [
+        make_placed_piece(ch, side, c, r)
+        for (c, r), (ch, side, _, _) in s["pieces"].items()
     ]
 
     board_stack = ft.Stack(
-        width=BOARD_W,
-        height=BOARD_H,
+        width=s["board_w"], height=s["board_h"],
+        controls=[board_canvas, *cells, *placed],
+    )
+
+    top_bar = ft.Row(
+        width=s["board_w"], height=TOP_BAR_H,
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         controls=[
-            build_board_canvas(),
-            *cell_targets,
-            *placed_controls,
+            ft.Text("Clic en una pieza para seleccionar, luego clic en el destino",
+                    size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.AMBER_300),
+            ft.Button("Reiniciar", icon=ft.Icons.REFRESH, on_click=do_reset),
         ],
     )
 
-    # --- Bandeja: Draggable + DragTarget (para devolver piezas) ---
-    def make_tray_piece(char: str, color: str) -> ft.Container:
-        def on_accept(e: ft.DragTargetEvent):
-            # e.src.data = (char, color) de la pieza que se devuelve
-            ret_char, ret_color = e.src.data
-            # Buscar la primera pieza colocada con ese char y color y eliminarla
-            items = list(placed)
-            for i, (c, col, cc, rr) in enumerate(items):
-                if c == ret_char and col == ret_color:
-                    items.pop(i)
-                    set_placed(items)
-                    break
-
-        return ft.DragTarget(
-            group=GROUP,
-            on_accept=on_accept,
-            content=ft.Draggable(
-                group=GROUP,
-                data=(char, color),
-                content=piece_circle(char, color),
-                content_feedback=piece_circle(char, color),
-            ),
-        )
-
-    def tray_row(pieces: list[str], color: str) -> ft.Row:
-        return ft.Row(
-            controls=[make_tray_piece(p, color) for p in pieces[:8]],
-            spacing=6,
-            alignment=ft.CrossAxisAlignment.CENTER,
-        )
-
-    def tray_row2(pieces: list[str], color: str) -> ft.Row:
-        return ft.Row(
-            controls=[make_tray_piece(p, color) for p in pieces[8:]],
-            spacing=6,
-            alignment=ft.CrossAxisAlignment.CENTER,
-        )
-
-    return ft.Column(
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
-        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        spacing=10,
+    return ft.Row(
+        alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=SPACING,
         controls=[
             ft.Column(
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=6,
-                controls=[tray_row(PIECES_BLACK, "#000000"), tray_row2(PIECES_BLACK, "#000000")],
+                spacing=SPACING,
+                controls=[top_bar, board_stack],
             ),
-            board_stack,
-            ft.Column(
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=6,
-                controls=[tray_row(PIECES_RED, "#B71C1C"), tray_row2(PIECES_RED, "#B71C1C")],
-            ),
+            build_tray(),
         ],
-    )   
+    )

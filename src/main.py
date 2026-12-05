@@ -1,7 +1,7 @@
 """Basic Router — simplest example with flat routes."""
 
 import flet as ft
-from playground.playground import Playground
+from playground.playground import XiangqiBoard
 
 @ft.component
 def Home():
@@ -30,7 +30,7 @@ def App():
                 ft.Router(
                     [
                         ft.Route(index=True, component=Home),
-                        ft.Route(path="/playground", component=Playground),
+                        ft.Route(path="/playground", component=XiangqiBoard),
                     ]
                 ),
             ]
