@@ -1,6 +1,8 @@
-import asyncio
+"""Basic Router — simplest example with flat routes."""
+
 import flet as ft
 from playground.playground import XiangqiBoard
+from Game.Game import XiangqiBoard
 from services.pikafish_service import PikafishService
 
 
@@ -25,12 +27,17 @@ def App():
                             "Playground",
                             on_click=lambda: ft.context.page.navigate("/playground"),
                         ),
+                        ft.Button(
+                            "Game",
+                            on_click=lambda: ft.context.page.navigate("/Game"),
+                        ),
                     ]
                 ),
                 ft.Router(
                     [
                         ft.Route(index=True, component=Home),
                         ft.Route(path="/playground", component=XiangqiBoard),
+                        ft.Route(path="/Game", component=XiangqiBoard),
                     ]
                 ),
             ]
@@ -51,4 +58,4 @@ async def main(page: ft.Page):
 
 
 if __name__ == "__main__":
-    ft.run(main)   
+    ft.run(main)
