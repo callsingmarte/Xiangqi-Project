@@ -1,5 +1,11 @@
 import flet as ft
 import flet.canvas as cv
+import asyncio
+import re
+from typing import Optional
+from services.pikafish_service import PikafishService
+
+# ── Piezas ────────────────────────────────────────────────────────────
 
 PIECES_RED = [("俥", "red"), ("傌", "red"), ("相", "red"), ("仕", "red"), ("帥", "red"),
               ("仕", "red"), ("相", "red"), ("傌", "red"), ("俥", "red"),
@@ -17,6 +23,135 @@ SPACING = 10
 TRAY_W = 500
 TRAY_H = 400
 
+# ── Mapeo a FEN ───────────────────────────────────────────────────────
+
+CHAR_TO_FEN = {
+    ("帥", "red"): "K",
+    ("仕", "red"): "A",
+    ("相", "red"): "B",
+    ("俥", "red"): "R",
+    ("傌", "red"): "N",
+    ("炮", "red"): "C",
+    ("兵", "red"): "P",
+
+    ("將", "black"): "k",
+    ("士", "black"): "a",
+    ("象", "black"): "b",
+    ("車", "black"): "r",
+    ("馬", "black"): "n",
+    ("砲", "black"): "c",
+    ("卒", "black"): "p",
+}
+
+def state_to_fen(pieces: dict, turn: str = "red") -> str:
+    rows = []
+
+    for row in range(ROWS):
+        row_str = ""
+        empty = 0
+
+        for col in range(COLS):
+            if (col, row) in pieces:
+                if empty:
+                    row_str += str(empty)
+                    empty = 0
+
+                ch, side = pieces[(col, row)][0], pieces[(col, row)][1]
+                row_str += CHAR_TO_FEN[(ch, side)]
+            else:
+                empty += 1
+
+        if empty:
+            row_str += str(empty)
+
+        rows.append(row_str)
+
+    side = "w" if turn == "red" else "b"
+
+    return "/".join(rows) + f" {side} - - 0 1"
+
+def has_both_kings(pieces: dict) -> bool:
+    found_red = found_black = False
+    for piece_data in pieces.values():
+        if len(piece_data) >= 2:
+            ch, side = piece_data[0], piece_data[1]
+            if ch == "帥" and side == "red":
+                found_red = True
+            elif ch == "將" and side == "black":
+                found_black = True
+    return found_red and found_black
+
+
+
+def can_analyze_position(pieces):
+
+    if not pieces:
+        return False, "Coloca piezas en el tablero primero."
+
+    if not has_both_kings(pieces):
+        return False, "Debes colocar ambos generales."
+
+    # Comprobar número de piezas
+    max_pieces = {
+        "帥": 1, "仕": 2, "相": 2,
+        "俥": 2, "傌": 2, "炮": 2, "兵": 5,
+        "將": 1, "士": 2, "象": 2,
+        "車": 2, "馬": 2, "砲": 2, "卒": 5,
+    }
+
+    counts = {}
+
+    for piece in pieces.values():
+        char, side = piece[0], piece[1]
+        key = (char, side)
+        counts[key] = counts.get(key, 0) + 1
+
+        if counts[key] > max_pieces[char]:
+            return False, f"Demasiadas piezas de tipo {char}."
+
+        if not is_valid_placement(char, side,
+                                  piece[2], piece[3]):
+            return False, f"Posición ilegal para {char}."
+
+    if not generals_facing(pieces):
+        return False, "Los generales se están mirando directamente."
+
+    valid, error = validate_pawn_positions(pieces)
+
+    if not valid:
+        return False, error
+
+    return True, ""
+
+# ── Parsear jugada de Pikafish ────────────────────────────────────────
+def parse_pikafish_move(move_str):
+    if not isinstance(move_str, str):
+        return None
+
+    move_str = move_str.strip().lower()
+
+    m = re.search(
+        r'\bbestmove\s+([a-i][0-9][a-i][0-9])\b',
+        move_str
+    )
+
+    if m:
+        move_str = m.group(1)
+    else:
+        m = re.fullmatch(r'([a-i][0-9][a-i][0-9])', move_str)
+
+        if not m:
+            return None
+
+    fc = ord(move_str[0]) - ord('a')
+    fr = 9 - int(move_str[1])
+
+    tc = ord(move_str[2]) - ord('a')
+    tr = 9 - int(move_str[3])
+
+    return (fc, fr), (tc, tr)
+
+# ── UI helpers ────────────────────────────────────────────────────────
 
 def piece_circle(char: str, side: str, size: float = 44, selected: bool = False) -> ft.Container:
     color = "#B71C1C" if side == "red" else "#1A1A1A"
@@ -32,32 +167,107 @@ def piece_circle(char: str, side: str, size: float = 44, selected: bool = False)
     )
 
 
+def validate_pawn_positions(pieces):
+    initial_files = {0, 2, 4, 6, 8}
+
+    for (col, row), piece in pieces.items():
+        char, side = piece[0], piece[1]
+
+        if side == "red" and char == "兵":
+            # Antes de cruzar el río no puede moverse lateralmente.
+            if row >= 5 and col not in initial_files:
+                return False, (
+                    f"Peón rojo en ({col}, {row}): "
+                    "no puede estar en esa columna antes de cruzar el río."
+                )
+
+        elif side == "black" and char == "卒":
+            if row <= 4 and col not in initial_files:
+                return False, (
+                    f"Peón negro en ({col}, {row}): "
+                    "no puede estar en esa columna antes de cruzar el río."
+                )
+
+    return True, ""
+
+
 def is_valid_placement(char, side, col, row):
-    """Celdas legalmente alcanzables por la pieza en cualquier posición del juego."""
+
+    if not (0 <= col <= 8 and 0 <= row <= 9):
+        return False
+
+    # Generales y consejeros
     if side == "red":
-        # Rojas: se mueven hacia arriba (row decreciente), palacio rows 7-9
-        if char in ("帥",):
+        if char in ("帥", "仕"):
             return 3 <= col <= 5 and 7 <= row <= 9
-        if char in ("仕",):
-            return 3 <= col <= 5 and 7 <= row <= 9
-        if char in ("相",):
-            return col in (0, 2, 4, 6, 8) and 5 <= row <= 9
-        if char in ("兵",):
-            return 0 <= row <= 6
-        # 俥, 傌, 炮: cualquier celda
-        return True
+
     else:
-        # Negras: se mueven hacia abajo (row creciente), palacio rows 0-2
-        if char in ("將",):
+        if char in ("將", "士"):
             return 3 <= col <= 5 and 0 <= row <= 2
-        if char in ("士",):
-            return 3 <= col <= 5 and 0 <= row <= 2
-        if char in ("象",):
-            return col in (0, 2, 4, 6, 8) and 0 <= row <= 4
-        if char in ("卒",):
-            return 3 <= row <= 9
-        # 車, 馬, 砲: cualquier celda
-        return True   
+
+    # Elefantes: no pueden cruzar el río
+    # y deben conservar la paridad de sus casillas.
+    if char == "相":
+        return (
+            col in (0, 2, 4, 6, 8)
+            and 5 <= row <= 9
+            and (col + row) % 2 == 1
+        )
+
+    if char == "象":
+        return (
+            col in (0, 2, 4, 6, 8)
+            and 0 <= row <= 4
+            and (col + row) % 2 == 0
+        )
+
+    # Peones
+    if char == "兵":
+        if row >= 5:
+            return col in (0, 2, 4, 6, 8)
+        return True
+
+    if char == "卒":
+        if row <= 4:
+            return col in (0, 2, 4, 6, 8)
+        return True
+
+    # Carros, caballos y cañones
+    return True
+
+
+def generals_facing(pieces):
+
+    red_king = None
+    black_king = None
+
+    for (col, row), piece in pieces.items():
+        char, side = piece[0], piece[1]
+
+        if char == "帥" and side == "red":
+            red_king = (col, row)
+
+        elif char == "將" and side == "black":
+            black_king = (col, row)
+
+    if red_king is None or black_king is None:
+        return False
+
+    # Si están en la misma columna,
+    # comprobar que no haya piezas entre ellos.
+    if red_king[0] == black_king[0]:
+
+        col = red_king[0]
+        r1, r2 = sorted((red_king[1], black_king[1]))
+
+        for row in range(r1 + 1, r2):
+            if (col, row) in pieces:
+                return False
+
+        return False
+
+    return True
+
 
 def initial_state():
     return {
@@ -106,16 +316,28 @@ def render_board(s):
     return cv.Canvas(width=s["board_w"], height=s["board_h"], shapes=shapes)
 
 
+# ── Componente principal ──────────────────────────────────────────────
+
 @ft.component
 def XiangqiBoard():
     state, set_state = ft.use_state(initial_state())
+    engine = PikafishService.get_instance()
+
+    analysis_text, set_analysis_text = ft.use_state("")
+    analyzing_visible, set_analyzing_visible = ft.use_state(False)
+    turn, set_turn = ft.use_state("red")
+    mode, set_mode = ft.use_state("setup")  # "setup" | "game"
+
+    # ── Setup: seleccionar pieza ─────────────────────────────────────
 
     def do_select(source):
         new = dict(state)
         new["selected"] = source
         set_state(new)
 
-    def do_place(col, row):
+    # ── Setup: colocar/mover pieza ───────────────────────────────────
+
+    def do_place_setup(col, row):
         new = dict(state)
         new["pieces"] = dict(new["pieces"])
         new["tray"] = {"red": list(new["tray"]["red"]), "black": list(new["tray"]["black"])}
@@ -129,7 +351,6 @@ def XiangqiBoard():
             _, side, idx = sel
             if idx < len(new["tray"][side]):
                 char, _ = new["tray"][side][idx]
-                # Validar colocación inicial
                 if not is_valid_placement(char, side, col, row):
                     return
                 char, _ = new["tray"][side].pop(idx)
@@ -143,6 +364,8 @@ def XiangqiBoard():
         new["selected"] = None
         set_state(new)
 
+    # ── Setup: devolver pieza a bandeja ──────────────────────────────
+
     def do_return_to_tray(col, row):
         new = dict(state)
         new["pieces"] = dict(new["pieces"])
@@ -153,35 +376,166 @@ def XiangqiBoard():
         new["selected"] = None
         set_state(new)
 
+    # ── Analizar → inicia partida ────────────────────────────────────
+
+    def do_analyze(e):
+        can_proceed, error_msg = can_analyze_position(state["pieces"])
+        if not can_proceed:
+            set_analysis_text(error_msg)
+            return
+        set_mode("game")
+        set_analysis_text(f"Partida iniciada. Tu turno: {'Rojas' if turn == 'red' else 'Negras'}")
+
+    # ── Game: mover pieza → Pikafish responde ────────────────────────
+
+    async def do_place_game(col, row):
+        new = dict(state)
+        new["pieces"] = dict(new["pieces"])
+        sel = new["selected"]
+        if sel is None:
+            return
+        if new["pieces"].get((col, row)) is not None:
+            return
+
+        if sel[0] == "board":
+            _, oc, orow = sel
+            if (oc, orow) in new["pieces"]:
+                ch, side, _, _ = new["pieces"].pop((oc, orow))
+                new["pieces"][(col, row)] = (ch, side, col, row)
+        else:
+            return
+
+        new["selected"] = None
+
+        # ── 1. Mostrar jugada del jugador ──
+        set_state(new)
+        # Handler termina aquí → Flet auto-update → la pieza del jugador se ve mover
+
+        # ── 2. Lanzar Pikafish como task SEPARADO ──
+        player_turn = turn
+        opponent = "black" if player_turn == "red" else "red"
+        ft.context.page.run_task(_pikafish_respond, new, player_turn, opponent)
+
+
+    async def _pikafish_respond(pieces_state, player_turn, opponent):
+        set_analyzing_visible(True)
+        set_analysis_text("Pikafish está pensando…")
+
+        try:
+            fen = state_to_fen(pieces_state["pieces"], opponent)
+            print("FEN enviado a Pikafish:", fen)
+            for pos, piece in sorted(pieces_state["pieces"].items()):
+                print("PIEZA:", pos, piece)
+
+            response = await engine.best_move(fen)
+            print("Respuesta original Pikafish:", repr(response))
+            print("PIEZAS:", pieces_state["pieces"])
+
+            if not response:
+                set_analysis_text("Pikafish no ha devuelto ningún movimiento.")
+                return
+
+            parsed = parse_pikafish_move(response)
+
+            if parsed is None:
+                set_analysis_text(f"Movimiento no reconocido: {response}")
+                return
+
+            (fc, fr), (tc, tr) = parsed
+
+            print("ORIGEN EXISTE:", (fc, fr) in pieces_state["pieces"])
+            print(f"Origen: {(fc, fr)} Destino: {(tc, tr)}")
+
+            new2 = dict(pieces_state)
+            new2["pieces"] = dict(pieces_state["pieces"])
+
+            if (fc, fr) not in new2["pieces"]:
+                set_analysis_text(
+                    f"Error: no existe pieza en origen {(fc, fr)}"
+                )
+                return
+
+            ch, side, _, _ = new2["pieces"][(fc, fr)]
+
+            if side != opponent:
+                set_analysis_text(
+                    f"Error: la pieza de origen pertenece a {side}, no a {opponent}"
+                )
+                return
+
+            destination = new2["pieces"].get((tc, tr))
+
+            if destination is not None:
+                if destination[1] == opponent:
+                    set_analysis_text("Movimiento ilegal: destino ocupado por pieza propia.")
+                    return
+
+                print("Pikafish captura:", destination)
+
+            new2["pieces"].pop((fc, fr))
+            new2["pieces"].pop((tc, tr), None)
+
+            new2["pieces"][(tc, tr)] = (ch, side, tc, tr)
+
+            set_state(new2)
+            set_analysis_text(f"Tu jugada → Pikafish: {response}")
+
+        except Exception as ex:
+            print("Error Pikafish:", repr(ex))
+            set_analysis_text(f"Error: {ex}")
+
+        finally:
+            set_analyzing_visible(False)
+            set_turn(player_turn)
+    # ── Reiniciar (vuelve a setup) ───────────────────────────────────
+
     def do_reset(e):
         set_state(initial_state())
+        set_analysis_text("")
+        set_turn("red")
+        set_mode("setup")
+        set_analyzing_visible(False)
 
-    # ── Construir UI ──
+    # ── Lógica de tap según modo ─────────────────────────────────────
+
+    async def handle_board_tap(col, row):
+        if analyzing_visible:
+            return
+        if mode == "setup":
+            if s["selected"] is None:
+                if (col, row) in s["pieces"]:
+                    do_select(("board", col, row))
+            elif s["selected"][0] == "board" and s["selected"][1] == col and s["selected"][2] == row:
+                do_return_to_tray(col, row)
+            else:
+                do_place_setup(col, row)
+        else:  # game
+            if s["selected"] is None:
+                if (col, row) in s["pieces"]:
+                    do_select(("board", col, row))
+            elif s["selected"][0] == "board" and s["selected"][1] == col and s["selected"][2] == row:
+                do_select(None)
+            else:
+                await do_place_game(col, row)
+
+    # ── Construir UI ───────────────────────────────────────────────
     s = state
+    can_analyze, _ = can_analyze_position(s["pieces"])
 
     def make_cell(col, row):
-        def on_tap(e):
-            if s["selected"] is None and (col, row) in s["pieces"]:
-                do_select(("board", col, row))
-            elif s["selected"] is not None:
-                do_place(col, row)
-
-        def on_double_tap(e):
-            do_return_to_tray(col, row)
-
         return ft.GestureDetector(
-            on_tap=on_tap,
-            on_double_tap=on_double_tap,
+            on_tap=lambda e, c=col, r=row: handle_board_tap(c, r),
             left=s["margin"] + col * s["cell"] - s["cell"] / 2,
             top=s["margin"] + row * s["cell"] - s["cell"] / 2,
             width=s["cell"], height=s["cell"],
-            content=ft.Container(width=s["cell"], height=s["cell"]),
+            content=ft.Container(width=s["cell"], height=s["cell"], bgcolor="transparent"),
         )
 
     def make_placed_piece(char, side, col, row):
         sel = s["selected"]
         is_sel = (sel is not None and sel[0] == "board" and sel[1] == col and sel[2] == row)
-        return ft.Container(
+        return ft.GestureDetector(
+            on_tap=lambda e, c=col, r=row: handle_board_tap(c, r),
             left=s["margin"] + col * s["cell"] - 22,
             top=s["margin"] + row * s["cell"] - 22,
             content=piece_circle(char, side, 44, selected=is_sel),
@@ -192,6 +546,8 @@ def XiangqiBoard():
         is_sel = (sel is not None and sel[0] == "tray" and sel[1] == side and sel[2] == idx)
 
         def on_tap(e, c=char, sd=side, i=idx):
+            if analyzing_visible or mode == "game":
+                return
             do_select(("tray", sd, i))
 
         return ft.GestureDetector(
@@ -204,9 +560,10 @@ def XiangqiBoard():
         red = s["tray"]["red"]
         return ft.Container(
             width=TRAY_W, height=TRAY_H,
-            padding=ft.Padding.symmetric(),
+            padding=ft.Padding.symmetric(vertical=10, horizontal=10),
             bgcolor=ft.Colors.GREY_800,
             border_radius=8,
+            visible=(mode == "setup"),
             content=ft.Column(
                 scroll=ft.ScrollMode.AUTO,
                 spacing=6,
@@ -240,25 +597,89 @@ def XiangqiBoard():
         controls=[board_canvas, *cells, *placed],
     )
 
+    # ── Top bar ─────────────────────────────────────────────────────
+    if analyzing_visible:
+        status_text = "Pikafish está pensando…"
+        status_color = ft.Colors.AMBER_300
+    elif mode == "setup":
+        if not can_analyze:
+            status_text = "Coloca ambos generales (帥 y 將)"
+            status_color = ft.Colors.ORANGE_300
+        else:
+            status_text = "Setup — pulsa Analizar para iniciar"
+            status_color = ft.Colors.AMBER_300
+    else:
+        status_text = f"Partida — Tu turno: {'Rojas' if turn == 'red' else 'Negras'}"
+        status_color = ft.Colors.RED_300 if turn == "red" else ft.Colors.GREY_300
+
+    # ── Botones según modo ───────────────────────────────────────────
+    right_controls = [
+        ft.Container(
+            width=20, height=20,
+            content=ft.ProgressRing(stroke_width=2, color=ft.Colors.AMBER_300),
+            visible=analyzing_visible,
+        ),
+    ]
+
+    if mode == "setup":
+        right_controls.append(ft.SegmentedButton(
+            segments=[
+                ft.Segment(label=ft.Text("Rojo", size=11), value="red"),
+                ft.Segment(label=ft.Text("Negro", size=11), value="black"),
+            ],
+            selected=[turn],
+            on_change=lambda e: set_turn(e.control.selected[0]) if e.control.selected else None,
+            show_selected_icon=False,
+        ))
+        right_controls.append(ft.Button(
+            "Analizar", icon=ft.Icons.ANALYTICS,
+            on_click=do_analyze,
+            disabled=analyzing_visible or not can_analyze,
+        ))
+    else:
+        right_controls.append(ft.IconButton(
+            icon=ft.Icons.REFRESH,
+            tooltip="Reiniciar",
+            on_click=do_reset,
+            disabled=analyzing_visible,
+        ))
+
     top_bar = ft.Row(
         width=s["board_w"], height=TOP_BAR_H,
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         controls=[
-            ft.Text("Clic en una pieza para seleccionar, luego clic en el destino",
-                    size=14, weight=ft.FontWeight.BOLD, color=ft.Colors.AMBER_300),
-            ft.Button("Reiniciar", icon=ft.Icons.REFRESH, on_click=do_reset),
+            ft.Text(status_text, size=11, weight=ft.FontWeight.BOLD,
+                    color=status_color, overflow=ft.TextOverflow.ELLIPSIS, max_lines=1),
+            ft.Row(controls=right_controls, spacing=6),
         ],
     )
 
+    # ── Panel de análisis ───────────────────────────────────────────
+    analysis_panel = ft.Container(
+        width=s["board_w"],
+        padding=8,
+        bgcolor=ft.Colors.GREY_900,
+        border_radius=6,
+        content=ft.Text(analysis_text, size=14, color=ft.Colors.AMBER_200),
+        visible=bool(analysis_text),
+    )
+
+    # ── Layout raíz ─────────────────────────────────────────────────
     return ft.Row(
-        alignment=ft.CrossAxisAlignment.CENTER,
+        expand=True,
+        vertical_alignment=ft.CrossAxisAlignment.START,
         spacing=SPACING,
         controls=[
             ft.Column(
+                width=s["board_w"],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=SPACING,
-                controls=[top_bar, board_stack],
+                controls=[
+                    top_bar,
+                    board_stack,
+                    analysis_panel,
+                ],
             ),
             build_tray(),
         ],
-    )
+    )   
