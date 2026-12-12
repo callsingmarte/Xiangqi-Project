@@ -1,7 +1,8 @@
-"""Basic Router — simplest example with flat routes."""
-
+import asyncio
 import flet as ft
 from playground.playground import XiangqiBoard
+from services.pikafish_service import PikafishService
+
 
 @ft.component
 def Home():
@@ -11,10 +12,9 @@ def Home():
 @ft.component
 def App():
     return ft.SafeArea(
-        expand = True,
+        expand=True,
         content=ft.Column(
-            [            
-    
+            [
                 ft.Row(
                     [
                         ft.Button(
@@ -34,9 +34,21 @@ def App():
                     ]
                 ),
             ]
-        )
+        ),
     )
 
 
+async def main(page: ft.Page):
+    # ── Arranque del motor ──────────────────────────────────────────
+    engine = PikafishService.get_instance()
+    await engine.start()
+
+    # ── Cierre limpio al cerrar la ventana ──────────────────────────
+    page.on_close = lambda e: asyncio.create_task(engine.stop())
+
+    # ── Render ──────────────────────────────────────────────────────
+    page.render(App)
+
+
 if __name__ == "__main__":
-    ft.run(lambda page: page.render(App))
+    ft.run(main)   
