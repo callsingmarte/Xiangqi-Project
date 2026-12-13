@@ -1,7 +1,8 @@
 """Basic Router — simplest example with flat routes."""
 
 import flet as ft
-from playground.playground import XiangqiBoard
+import asyncio
+from playground.playground import XiangqiBoard as playGroundBoard
 from Game.Game import XiangqiBoard
 from services.pikafish_service import PikafishService
 
@@ -37,7 +38,7 @@ def App():
                 ft.Router(
                     [
                         ft.Route(index=True, component=Home),
-                        ft.Route(path="/playground", component=XiangqiBoard),
+                        ft.Route(path="/playground", component=playGroundBoard),
                         ft.Route(path="/Game", component=XiangqiBoard),
                     ]
                 ),
