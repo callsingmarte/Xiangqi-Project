@@ -14,9 +14,10 @@ def Home():
 @ft.component
 def App():
     return ft.SafeArea(
-        expand=True,
+        expand = True,
         content=ft.Column(
-            [
+            [            
+    
                 ft.Row(
                     [
                         ft.Button(
