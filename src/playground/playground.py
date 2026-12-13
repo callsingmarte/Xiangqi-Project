@@ -70,26 +70,56 @@ def state_to_fen(pieces: dict, turn: str = "red") -> str:
 
     return "/".join(rows) + f" {side} - - 0 1"
 
+
 def has_both_kings(pieces: dict) -> bool:
-    found_red = found_black = False
-    for piece_data in pieces.values():
-        if len(piece_data) >= 2:
-            ch, side = piece_data[0], piece_data[1]
-            if ch == "帥" and side == "red":
-                found_red = True
-            elif ch == "將" and side == "black":
-                found_black = True
+
+    found_red = False
+    found_black = False
+
+    for pos, piece_data in pieces.items():
+
+        print(f"DEBUG posición: {pos}")
+        print(f"DEBUG pieza: {piece_data!r}")
+
+        if not isinstance(piece_data, (tuple, list)):
+            continue
+
+        if len(piece_data) < 2:
+            continue
+
+        char, side = piece_data[0], piece_data[1]
+
+        if char == "帥" and side == "red":
+            found_red = True
+
+        if char == "將" and side == "black":
+            found_black = True
+
+    print("GENERAL ROJO:", found_red)
+    print("GENERAL NEGRO:", found_black)
+
     return found_red and found_black
 
 
 
 def can_analyze_position(pieces):
 
+    print("\n========== VALIDACIÓN ==========")
+
+    print("Número de piezas:", len(pieces))
+
+    kings = has_both_kings(pieces)
+
+    print("¿Están ambos generales?:", kings)
+
     if not pieces:
         return False, "Coloca piezas en el tablero primero."
 
-    if not has_both_kings(pieces):
+    if not kings:
+        print("ERROR: faltan generales")
         return False, "Debes colocar ambos generales."
+
+    print("GENERales CORRECTOS")
 
     # Comprobar número de piezas
     max_pieces = {
@@ -113,7 +143,7 @@ def can_analyze_position(pieces):
                                   piece[2], piece[3]):
             return False, f"Posición ilegal para {char}."
 
-    if not generals_facing(pieces):
+    if generals_facing(pieces):
         return False, "Los generales se están mirando directamente."
 
     valid, error = validate_pawn_positions(pieces)
@@ -196,17 +226,29 @@ def is_valid_placement(char, side, col, row):
     if not (0 <= col <= 8 and 0 <= row <= 9):
         return False
 
-    # Generales y consejeros
-    if side == "red":
-        if char in ("帥", "仕"):
-            return 3 <= col <= 5 and 7 <= row <= 9
+    # Generales
+    if char == "帥":
+        return 3 <= col <= 5 and 7 <= row <= 9
 
-    else:
-        if char in ("將", "士"):
-            return 3 <= col <= 5 and 0 <= row <= 2
+    if char == "將":
+        return 3 <= col <= 5 and 0 <= row <= 2
 
-    # Elefantes: no pueden cruzar el río
-    # y deben conservar la paridad de sus casillas.
+    # Asesores: solamente las cinco casillas diagonales
+    if char == "仕":
+        return (col, row) in {
+            (3, 7), (5, 7),
+            (4, 8),
+            (3, 9), (5, 9)
+        }
+
+    if char == "士":
+        return (col, row) in {
+            (3, 0), (5, 0),
+            (4, 1),
+            (3, 2), (5, 2)
+        }
+
+    # Elefantes
     if char == "相":
         return (
             col in (0, 2, 4, 6, 8)
@@ -235,7 +277,6 @@ def is_valid_placement(char, side, col, row):
     # Carros, caballos y cañones
     return True
 
-
 def generals_facing(pieces):
 
     red_king = None
@@ -253,21 +294,17 @@ def generals_facing(pieces):
     if red_king is None or black_king is None:
         return False
 
-    # Si están en la misma columna,
-    # comprobar que no haya piezas entre ellos.
-    if red_king[0] == black_king[0]:
-
-        col = red_king[0]
-        r1, r2 = sorted((red_king[1], black_king[1]))
-
-        for row in range(r1 + 1, r2):
-            if (col, row) in pieces:
-                return False
-
+    if red_king[0] != black_king[0]:
         return False
 
-    return True
+    col = red_king[0]
+    r1, r2 = sorted((red_king[1], black_king[1]))
 
+    for row in range(r1 + 1, r2):
+        if (col, row) in pieces:
+            return False
+
+    return True
 
 def initial_state():
     return {
@@ -379,13 +416,21 @@ def XiangqiBoard():
     # ── Analizar → inicia partida ────────────────────────────────────
 
     def do_analyze(e):
+
+        print("PIEZAS DEL TABLERO:")
+        for pos, piece in state["pieces"].items():
+            print(pos, repr(piece))
+
+        print("¿TIENE AMBOS GENERALES?:", has_both_kings(state["pieces"]))
+
         can_proceed, error_msg = can_analyze_position(state["pieces"])
+
         if not can_proceed:
             set_analysis_text(error_msg)
             return
-        set_mode("game")
-        set_analysis_text(f"Partida iniciada. Tu turno: {'Rojas' if turn == 'red' else 'Negras'}")
 
+        set_mode("game")
+        
     # ── Game: mover pieza → Pikafish responde ────────────────────────
 
     async def do_place_game(col, row):
