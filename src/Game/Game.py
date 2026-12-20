@@ -20,10 +20,11 @@ from xiangqi_rules import (
     get_game_status,
     apply_move,
     piece_type,
+    initial_pieces,
 )
 
 MOVE_ANIMATION_MS = 200
-MOVE_ANIMATION_STEPS = 42
+MOVE_ANIMATION_STEPS = 38
 
 # ---------------------------------------------------------
 # Estado global simple por página
@@ -50,43 +51,7 @@ def _use_state_compat(initial):
 
 
 def _get_initial_pieces():
-    return {
-        # Bando Negro (arriba)
-        (0, 0): ("車", "black"),
-        (1, 0): ("馬", "black"),
-        (2, 0): ("象", "black"),
-        (3, 0): ("士", "black"),
-        (4, 0): ("將", "black"),
-        (5, 0): ("士", "black"),
-        (6, 0): ("象", "black"),
-        (7, 0): ("馬", "black"),
-        (8, 0): ("車", "black"),
-        (1, 2): ("砲", "black"),
-        (7, 2): ("砲", "black"),
-        (0, 3): ("卒", "black"),
-        (2, 3): ("卒", "black"),
-        (4, 3): ("卒", "black"),
-        (6, 3): ("卒", "black"),
-        (8, 3): ("卒", "black"),
-
-        # Bando Rojo (abajo)
-        (0, 9): ("俥", "red"),
-        (1, 9): ("傌", "red"),
-        (2, 9): ("相", "red"),
-        (3, 9): ("仕", "red"),
-        (4, 9): ("帥", "red"),
-        (5, 9): ("仕", "red"),
-        (6, 9): ("相", "red"),
-        (7, 9): ("傌", "red"),
-        (8, 9): ("俥", "red"),
-        (1, 7): ("炮", "red"),
-        (7, 7): ("炮", "red"),
-        (0, 6): ("兵", "red"),
-        (2, 6): ("兵", "red"),
-        (4, 6): ("兵", "red"),
-        (6, 6): ("兵", "red"),
-        (8, 6): ("兵", "red"),
-    }
+    return initial_pieces()
 
 
 def _get_game_state(page):
@@ -95,8 +60,10 @@ def _get_game_state(page):
     state = _GAME_STATES.get(key)
 
     if state is None:
+        pieces = _get_initial_pieces()
+
         state = {
-            "pieces": _get_initial_pieces(),
+            "pieces": pieces,
             "selected": None,
             "turn": "red",
             "tick": 0,
@@ -104,17 +71,30 @@ def _get_game_state(page):
             "moving": None,
             "game_over": False,
             "game_over_message": None,
+            "last_move": None,
+            "status": get_game_status(pieces, "red"),
         }
         _GAME_STATES[key] = state
+
+    else:
+        # Compatibilidad con estados antiguos.
+        if "last_move" not in state:
+            state["last_move"] = None
+
+        status = state.get("status")
+        if status is None or "legal_moves_from" not in status or "winner" not in status:
+            state["status"] = get_game_status(state["pieces"], state["turn"])
 
     return state
 
 
-def _reset_game_state(page):
-    """Crea un nuevo estado desde cero para la página."""
-    key = id(page)
-    new_state = {
-        "pieces": _get_initial_pieces(),
+def _reset_game_state(state):
+    """Reinicia el estado de juego mutando el diccionario existente."""
+    pieces = _get_initial_pieces()
+
+    state.clear()
+    state.update({
+        "pieces": pieces,
         "selected": None,
         "turn": "red",
         "tick": 0,
@@ -122,16 +102,18 @@ def _reset_game_state(page):
         "moving": None,
         "game_over": False,
         "game_over_message": None,
-    }
-    _GAME_STATES[key] = new_state
-    return new_state
+        "last_move": None,
+        "status": get_game_status(pieces, "red"),
+    })
+
+    return state
 
 
 # ---------------------------------------------------------
 # Componente
 # ---------------------------------------------------------
 @ft.component
-def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
+def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=600):
     page = page or ft.context.page
 
     # Este tick solo sirve para forzar re-render.
@@ -139,6 +121,11 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
 
     # Estado persistente del juego.
     state = _get_game_state(page)
+
+    current_status = state.get("status")
+    if current_status is None or "legal_moves_from" not in current_status or "winner" not in current_status:
+        current_status = get_game_status(state["pieces"], state["turn"])
+        state["status"] = current_status
 
     COLS = 9
     ROWS = 10
@@ -450,6 +437,64 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
         for c, r in mark_positions:
             add_cross_marks(c, r)
 
+        # -----------------------------------------------------
+        # Marcas del último movimiento (origen y destino)
+        # -----------------------------------------------------
+        last_move = state.get("last_move")
+        moving = state.get("moving")
+
+        if last_move and not moving:
+            last_from = last_move.get("from")
+            last_to = last_move.get("to")
+
+            # Origen: punto + anillo azul.
+            if last_from is not None:
+                fx = margin + last_from[0] * cell
+                fy = margin + last_from[1] * cell
+
+                shapes.append(
+                    cv.Circle(
+                        fx,
+                        fy,
+                        max(3.0, 5 * scale_ratio),
+                        paint=ft.Paint(
+                            color="#0288D1",
+                            style=ft.PaintingStyle.FILL,
+                        ),
+                    )
+                )
+
+                shapes.append(
+                    cv.Circle(
+                        fx,
+                        fy,
+                        max(7.0, 10 * scale_ratio),
+                        paint=ft.Paint(
+                            color="#0288D1",
+                            stroke_width=max(1.0, 2 * scale_ratio),
+                            style=ft.PaintingStyle.STROKE,
+                        ),
+                    )
+                )
+
+            # Destino: anillo verde alrededor de la pieza movida.
+            if last_to is not None:
+                tx = margin + last_to[0] * cell
+                ty = margin + last_to[1] * cell
+
+                shapes.append(
+                    cv.Circle(
+                        tx,
+                        ty,
+                        cell * 0.48,
+                        paint=ft.Paint(
+                            color="#00C853",
+                            stroke_width=max(2.0, 3 * scale_ratio),
+                            style=ft.PaintingStyle.STROKE,
+                        ),
+                    )
+                )
+
         return shapes
 
     # -----------------------------------------------------
@@ -475,10 +520,9 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
         moving_to = moving.get("to") if moving else None
         moving_t = moving.get("t", 0.0) if moving else 0.0
 
-        # Obtener estado del juego para pistas legales
+        # Obtener estado del juego para pistas legales (status ya cacheado)
         side_to_move = state["turn"]
-        status = get_game_status(pieces, side_to_move)
-        legal_moves_from = status.get("legal_moves_from", {})
+        legal_moves_from = current_status.get("legal_moves_from", {})
 
         # Encontrar el general del bando que juega para resaltarlo si está en jaque
         gen_pos = None
@@ -489,7 +533,7 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
                     break
 
         is_gen_in_check = False
-        if gen_pos and status.get("in_check"):
+        if gen_pos and current_status.get("in_check"):
             is_gen_in_check = True
 
         def draw_piece(px, py, char, side, scale=1.0, is_selected=False, is_highlighted=False):
@@ -592,19 +636,34 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
                 hx = margin + tc * cell
                 hy = margin + tr * cell
                 target_piece = pieces.get((tc, tr))
+
                 if target_piece is None:
                     # Casilla vacía: punto pequeño sólido
-                    shapes.append(cv.Circle(hx, hy, hint_dot_r, paint=ft.Paint(
-                        color="#FFD54F",
-                        style=ft.PaintingStyle.FILL,
-                    )))
+                    shapes.append(
+                        cv.Circle(
+                            hx,
+                            hy,
+                            hint_dot_r,
+                            paint=ft.Paint(
+                                color="#FFD54F",
+                                style=ft.PaintingStyle.FILL,
+                            ),
+                        )
+                    )
                 else:
                     # Destino con pieza enemiga: círculo anillado (como captura)
-                    shapes.append(cv.Circle(hx, hy, hint_dot_r * 1.6, paint=ft.Paint(
-                        color="#FFD54F",
-                        style=ft.PaintingStyle.STROKE,
-                        stroke_width=2 * scale_ratio,
-                    )))
+                    shapes.append(
+                        cv.Circle(
+                            hx,
+                            hy,
+                            hint_dot_r * 1.6,
+                            paint=ft.Paint(
+                                color="#FFD54F",
+                                style=ft.PaintingStyle.STROKE,
+                                stroke_width=2 * scale_ratio,
+                            ),
+                        )
+                    )
 
         # Dibujar piezas normales.
         for (col, row), (char, side) in pieces.items():
@@ -661,28 +720,32 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
         # Indicador de jaque mate / ahogado (overlay en centro)
         if game_over and game_over_msg:
             sr = scale_ratio
-            shapes.append(cv.Rect(
-                board_w / 2 - 90 * sr,
-                board_h / 2 - 22 * sr,
-                180 * sr,
-                44 * sr,
-                border_radius=8 * sr,
-                paint=ft.Paint(
-                    color="#000000CC",
-                    style=ft.PaintingStyle.FILL,
-                ),
-            ))
-            shapes.append(cv.Text(
-                board_w / 2,
-                board_h / 2,
-                value=game_over_msg,
-                style=ft.TextStyle(
-                    size=max(10, 14 * sr),
-                    weight=ft.FontWeight.BOLD,
-                    color=ft.Colors.WHITE,
-                ),
-                alignment=ft.Alignment.CENTER,
-            ))
+            shapes.append(
+                cv.Rect(
+                    board_w / 2 - 90 * sr,
+                    board_h / 2 - 22 * sr,
+                    180 * sr,
+                    44 * sr,
+                    border_radius=8 * sr,
+                    paint=ft.Paint(
+                        color="#000000CC",
+                        style=ft.PaintingStyle.FILL,
+                    ),
+                )
+            )
+            shapes.append(
+                cv.Text(
+                    board_w / 2,
+                    board_h / 2,
+                    value=game_over_msg,
+                    style=ft.TextStyle(
+                        size=max(10, 14 * sr),
+                        weight=ft.FontWeight.BOLD,
+                        color=ft.Colors.WHITE,
+                    ),
+                    alignment=ft.Alignment.CENTER,
+                )
+            )
 
         return shapes
 
@@ -713,8 +776,8 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
         hit_radius = cell * 0.46
 
         distance_squared = (
-                (e.local_position.x - target_x) ** 2
-                + (e.local_position.y - target_y) ** 2
+            (e.local_position.x - target_x) ** 2
+            + (e.local_position.y - target_y) ** 2
         )
 
         if distance_squared > hit_radius ** 2:
@@ -745,8 +808,14 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
         # -------------------------------------------------
         # Movimiento con animación
         # -------------------------------------------------
-        # VALIDAR: verificar que el movimiento sea legal según las reglas
-        legal_targets = get_legal_moves(pieces, selected, turn)
+        # VALIDAR: verificar que el movimiento sea legal según las reglas.
+        # Usamos el status cacheado del estado, con fallback defensivo.
+        legal_status = state.get("status") or current_status
+        if isinstance(legal_status, dict) and "legal_moves_from" in legal_status:
+            legal_targets = legal_status.get("legal_moves_from", {}).get(selected, [])
+        else:
+            legal_targets = get_legal_moves(pieces, selected, turn)
+
         if clicked_pos not in legal_targets:
             # Movimiento ilegal, no hacer nada
             return
@@ -755,6 +824,7 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
 
         state["animating"] = True
         state["selected"] = None
+        state["last_move"] = None
         state["moving"] = {
             "from": selected,
             "to": clicked_pos,
@@ -778,28 +848,39 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
             from_pos = moving["from"]
             to_pos = moving["to"]
 
-            p = state["pieces"]
-
-            if from_pos in p:
-                p[to_pos] = p.pop(from_pos)
+            # Aplicar movimiento usando el motor.
+            p = apply_move(state["pieces"], from_pos, to_pos)
+            state["pieces"] = p
 
             # Cambiar turno
             state["turn"] = "black" if state["turn"] == "red" else "red"
             state["moving"] = None
             state["animating"] = False
 
+            # Guardar último movimiento para dibujar marcas.
+            state["last_move"] = {
+                "from": from_pos,
+                "to": to_pos,
+            }
+
             # Verificar estado del juego tras el movimiento
             new_side = state["turn"]
             new_status = get_game_status(p, new_side)
+            state["status"] = new_status
 
-            if new_status["checkmate"]:
+            if new_status.get("checkmate") or new_status.get("stalemate"):
                 state["game_over"] = True
-                # Ganador es el bando que acaba de mover (opuesto al nuevo turno)
-                winner = "Rojas" if new_side == "black" else "Negras"
-                state["game_over_message"] = f"Jaque mate. Ganan {winner}"
-            elif new_status["stalemate"]:
-                state["game_over"] = True
-                state["game_over_message"] = "Ahogado (stalemate). Tablas."
+
+                winner_side = new_status.get("winner")
+                if winner_side is None:
+                    winner_side = "black" if new_side == "red" else "red"
+
+                winner_name = "Rojas" if winner_side == "red" else "Negras"
+
+                if new_status.get("checkmate"):
+                    state["game_over_message"] = f"Jaque mate. Ganan {winner_name}"
+                else:
+                    state["game_over_message"] = f"Ahogado. Ganan {winner_name}"
             else:
                 state["game_over"] = False
                 state["game_over_message"] = None
@@ -844,14 +925,7 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
         if state.get("animating"):
             return
 
-        # CORRECCIÓN: Crear un nuevo estado completamente
-        new_state = _reset_game_state(page)
-
-        # Copiar los valores al estado actual (que es una referencia)
-        state.clear()
-        state.update(new_state)
-
-        # Forzar re-render
+        _reset_game_state(state)
         bump()
 
     # -----------------------------------------------------
@@ -889,16 +963,29 @@ def XiangqiBoard(page=None, back_route=None, on_back=None, move_duration=700):
     )
 
     # Status dinámico con información del juego
-    status = get_game_status(state["pieces"], state["turn"])
+    status = current_status
+
     turn_name = "Rojas (紅)" if state["turn"] == "red" else "Negras (黑)"
     turn_color = ft.Colors.RED_300 if state["turn"] == "red" else ft.Colors.GREY_300
 
     status_parts = [f"Turno: {turn_name}"]
-    if status["in_check"] and not status["game_over"]:
+
+    if status.get("in_check") and not status.get("game_over"):
         status_parts.append("¡Jaque!")
-    if status["checkmate"]:
-        winner = "Rojas" if state["turn"] == "black" else "Negras"
-        status_parts.append(f"Jaque mate. Ganan {winner}")
+
+    if status.get("checkmate") or status.get("stalemate"):
+        winner_side = status.get("winner")
+
+        if winner_side is None:
+            winner_side = "black" if state["turn"] == "red" else "red"
+
+        winner_name = "Rojas" if winner_side == "red" else "Negras"
+
+        if status.get("checkmate"):
+            status_parts.append(f"Jaque mate. Ganan {winner_name}")
+        else:
+            status_parts.append(f"Ahogado. Ganan {winner_name}")
+
         turn_color = ft.Colors.GREEN_300
 
     status_value = "  ".join(status_parts)
