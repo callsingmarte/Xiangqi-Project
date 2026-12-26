@@ -61,6 +61,30 @@ def TrainingPage(page=None, back_route=None, on_back=None):
             pass
 
     # -----------------------------------------------------
+    # FilePicker para la pestaña Checkmate
+    # -----------------------------------------------------
+    selected_path_final, set_selected_path_final = _use_state_compat("")
+
+    # def on_file_picked_final(e):
+    #     if getattr(e, "files", None):
+    #         set_selected_path_final(e.files[0].path)
+    #     safe_update()
+    async def on_file_picked_final(e):
+
+        files = await ft.FilePicker().pick_files(
+            allow_multiple=False,
+            allowed_extensions=["txt", "pgn"],
+        )
+
+        if files:
+            set_selected_path_final(files[0].name)
+        else:
+            set_selected_path_final("")
+
+        safe_update()
+
+
+    # -----------------------------------------------------
     # Selección de pestaña
     # -----------------------------------------------------
     def select_tab(index):
@@ -92,11 +116,106 @@ def TrainingPage(page=None, back_route=None, on_back=None):
         return ft.Container(
             expand=True,
             bgcolor="#FFEBEE",
-            alignment=ft.Alignment.CENTER,
-            content=ft.Text(
-                "Ejercicios de jaque mate.",
-                size=24,
-                color="#B71C1C",
+            padding=15,
+            alignment=ft.Alignment.TOP_LEFT,
+            content=ft.Column(
+                expand=True,
+                spacing=15,
+                horizontal_alignment=ft.CrossAxisAlignment.START,
+                controls=[
+                    # Primera fila: controles superiores
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.START,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=30,
+                        controls=[
+                            # Primer Dropdown
+                            ft.Row(
+                                spacing=10,
+                                controls=[
+                                    ft.Text(
+                                        "Mate en fase final",
+                                        size=16,
+                                        color="#B71C1C",
+                                    ),
+                                    ft.Dropdown(
+                                        width=150,
+                                        options=[
+                                            ft.dropdown.Option("Opcion 1"),
+                                            ft.dropdown.Option("Opcion 2"),
+                                            ft.dropdown.Option("Opcion 3"),
+                                            ft.dropdown.Option("Opcion 4"),
+                                        ],
+                                    ),
+                                ],
+                            ),
+
+                            # Segundo Dropdown
+                            ft.Row(
+                                spacing=10,
+                                controls=[
+                                    ft.Text(
+                                        "Mate en fase media",
+                                        size=16,
+                                        color="#B71C1C",
+                                    ),
+                                    ft.Dropdown(
+                                        width=150,
+                                        options=[
+                                            ft.dropdown.Option("Opcion 1"),
+                                            ft.dropdown.Option("Opcion 2"),
+                                            ft.dropdown.Option("Opcion 3"),
+                                            ft.dropdown.Option("Opcion 4"),
+                                        ],
+                                    ),
+                                ],
+                            ),
+
+                            ft.Container(width=80),
+
+                            # Botón y archivo seleccionado
+                            ft.Row(
+                                spacing=10,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Button(
+                                        "Seleccionar",
+                                        icon=ft.Icons.UPLOAD_FILE,
+                                        on_click=on_file_picked_final,
+                                    ),
+                                    ft.Text(
+                                        selected_path_final,
+                                        size=14,
+                                        color="#B71C1C",
+                                    ),
+                                ],
+                            ),
+
+                            # # Botón de selección
+                            # ft.Button(
+                            #     "Seleccionar",
+                            #     icon=ft.Icons.UPLOAD_FILE,
+                            #     on_click=on_file_picked_final,
+                            # ),
+                            # ft.Text(
+                            #     selected_path_final,
+                            #     size=14,
+                            #     color="#B71C1C",
+                            # ),
+                        ],
+                    ),
+
+                    # Segunda fila: archivo seleccionado
+                    # ft.Row(
+                    #     controls=[
+                    #         ft.Text(
+                    #             selected_path_final,
+                    #             size=14,
+                    #             color="#B71C1C",
+                    #         ),
+                    #     ],
+                    # ),
+                ],
             ),
         )
 
@@ -217,14 +336,6 @@ def TrainingPage(page=None, back_route=None, on_back=None):
                 on_click=handle_back,
             )
         )
-
-    left_controls.append(
-        ft.Text(
-            "Practice Section",
-            size=20,
-            weight=ft.FontWeight.BOLD,
-        )
-    )
 
     top_bar = ft.Row(
         controls=left_controls,
